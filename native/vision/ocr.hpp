@@ -11,6 +11,8 @@ struct Region {
     int right;
     int bottom;
     bool minimumChannel = false;
+    // 对一位数字特别敏感的区域（回合、堆叠数量），固定使用完整 320 宽。
+    bool precise = false;
 };
 
 struct Text {

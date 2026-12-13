@@ -94,6 +94,8 @@ export enum IpcChannel {
     // 原生识别测试页
     NATIVE_TEST_PICK = 'native-test-pick',
     NATIVE_TEST_CAPTURE = 'native-test-capture',
+    NATIVE_TEST_REVIEW = 'native-test-review',
+    NATIVE_TEST_TRAINING = 'native-test-training',
     NATIVE_TEST_RUN = 'native-test-run',
     // 系统工具
     UTIL_IS_ELEVATED = 'util-is-elevated',  // 检测当前是否有管理员权限

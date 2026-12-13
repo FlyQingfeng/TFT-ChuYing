@@ -79,15 +79,26 @@ bool stackBadge(const Frame& f,int y){
     for(int x=9;x<=19;++x)base+=isGold(x,y+9);
     return rails>=8 && base>=9;
 }
+int ownPlateEdge(const Frame& f,int y){
+    int n=0;
+    for(int yy=y-11;yy<=y+11;++yy){
+        for(int x=1183;x<1195;++x){
+            const auto p=pix(f,x,yy);
+            n+=p[2]>75 && p[1]>60 && p[2]>p[0]+24 && p[1]>p[0]+10 && p[2]>p[1];
+        }
+    }
+    return n;
+}
 struct Reads {
     std::vector<Region> rois; std::map<std::string,size_t> index; std::vector<Text> values;
-    void add(const std::string& key,int a,int b,int c,int d,bool gray=false) {index.emplace(key,rois.size()); rois.push_back({a,b,c,d,gray});}
+    void add(const std::string& key,int a,int b,int c,int d,bool gray=false,bool precise=false) {index.emplace(key,rois.size()); rois.push_back({a,b,c,d,gray,precise});}
     void run(Ocr& ocr,const Frame& f){
-        for(size_t i=values.size();i<rois.size();i+=24){auto j=std::min(rois.size(),i+24);OcrTimings duration;
-            auto batch=ocr.recognize(f,{rois.begin()+i,rois.begin()+j},duration);
-            if(batch.size()!=j-i)throw std::runtime_error("Incomplete OCR batch");
-            for(auto& t:batch){t.value.erase(std::remove(t.value.begin(),t.value.end(),' '),t.value.end());values.push_back(std::move(t));}
-        }
+        if(values.size()>=rois.size())return;
+        std::vector<Region> pending(rois.begin()+values.size(),rois.end());
+        OcrTimings duration;
+        auto batch=ocr.recognize(f,pending,duration);
+        if(batch.size()!=pending.size())throw std::runtime_error("Incomplete OCR batch");
+        for(auto& t:batch){t.value.erase(std::remove(t.value.begin(),t.value.end(),' '),t.value.end());values.push_back(std::move(t));}
     }
     const Text& at(const std::string& k) const {static const Text missing{};auto it=index.find(k);return it==index.end()?missing:values.at(it->second);}
     Json raw() const {Json j=Json::object();for(auto& [k,i]:index) j[k]={{"text",values[i].value},{"confidence",values[i].confidence}};return j;}
@@ -95,21 +106,25 @@ struct Reads {
 constexpr int shopXs[]{370,504,639,773,908};
 void readFixed(Reads& r,const Frame& f){
     r.add("gold",674,589,703,609,true);r.add("level",229,588,258,606);r.add("xp",307,589,349,606);
-    r.add("roundLate",509,3,539,20);r.add("roundEarly",547,3,577,20);r.add("phase",598,97,682,121);r.add("modal",582,120,698,150);
+    r.add("roundLate",509,3,539,20,false,true);r.add("roundEarly",547,3,577,20,false,true);r.add("phase",598,97,682,121);r.add("modal",582,120,698,150);
     r.add("buy",238,623,315,645);r.add("buyPrice",249,644,264,658,true);
     r.add("reroll",239,674,276,694);r.add("rerollPrice",249,694,264,708,true);r.add("freeCount",305,673,322,693);
     for(int i=0;i<5;++i){auto k=std::to_string(i+1);int x=shopXs[i];r.add("shopName"+k,x,695,x+96,714);r.add("shopPrice"+k,x+106,696,x+123,714,true);}
-    for(int i=0;i<8;++i){auto k=std::to_string(i+1);int y=int(std::lround(136+53.5*i));r.add("selfHp"+k,1188,y-10,1219,y+10,true);r.add("otherHp"+k,1217,y-8,1237,y+8,true);}
-    for(int i=0;i<10;++i)if(stackBadge(f,176+36*i))r.add("inventoryStack"+std::to_string(i+1),8,175+36*i,21,187+36*i,true);
-    for(int i=0;i<9;++i){auto k=std::to_string(i+1);int y=176+35*i;r.add("traitName"+k,92,y,168,y+15);r.add("traitCount"+k,72,y+3,88,y+21);}
+    for(int i=0;i<8;++i){auto k=std::to_string(i+1);int y=int(std::lround(136+53.5*i));
+        r.add("otherHp"+k,1217,y-8,1237,y+8,true);
+        // 自己的大血量数字只有在蓝色名牌边缘明显时才可能参与判定；没有边缘就不 OCR。
+        if(ownPlateEdge(f,y)>=40)r.add("selfHp"+k,1188,y-10,1219,y+10,true);
+    }
+    for(int i=0;i<10;++i)if(stackBadge(f,176+36*i))r.add("inventoryStack"+std::to_string(i+1),8,175+36*i,21,187+36*i,true,true);
+    for(int i=0;i<9;++i){
+        int y=176+35*i,lit=0;
+        for(int yy=y+2;yy<y+25;++yy)for(int x=44;x<64;++x)lit+=brightness(pix(f,x,yy))>=42;
+        if(lit<30)continue; // 和 shownTraits 的条件一致：暗行本来就不会使用 OCR 结果
+        auto k=std::to_string(i+1);
+        r.add("traitName"+k,92,y,168,y+15);r.add("traitCount"+k,72,y+3,88,y+21);
+    }
 }
 bool says(const Text& t,const char* s,float conf=.88f){return t.confidence>=conf && t.value==s;}
-int ownPlateEdge(const Frame& f,int y){
-    int n=0;
-    for(int yy=y-11;yy<=y+11;++yy)for(int x=1183;x<1195;++x){const auto p=pix(f,x,yy);
-        n+=p[2]>75 && p[1]>60 && p[2]>p[0]+24 && p[1]>p[0]+10 && p[2]>p[1];
-    }return n;
-}
 int neutralInk(const Frame& f,int x,int y,int w,int h){
     int n=0;for(int yy=y;yy<y+h;++yy)for(int xx=x;xx<x+w;++xx){auto p=pix(f,xx,yy);auto lo=std::min({p[0],p[1],p[2]});n+=lo>=148 && brightness(p)-lo<=58;}return n;
 }

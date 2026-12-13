@@ -148,6 +148,7 @@ let win: BrowserWindow | null
 let overlayWindow: BrowserWindow | null = null
 let aiLab: ReturnType<typeof registerAiIpc> | undefined;
 let dataCollection: ReturnType<typeof registerDataCollectionIpc> | undefined;
+let nativeTest: ReturnType<typeof registerNativeTestIpc> | undefined;
 let pendingLegacyDebug = 0;
 
 // 当前注册的挂机切换快捷键（用于更新时先注销旧的）
@@ -564,6 +565,7 @@ app.on('will-quit', async (event) => {
     // 关闭原生识别子进程
     try {
         tftOperator?.stopNativeVision?.();
+        nativeTest?.close();
     } catch {
         // 退出阶段忽略清理错误
     }
@@ -687,7 +689,7 @@ app.whenReady().then(async () => {
 
     aiLab = registerAiIpc(() => win, () => hexService.isRunning || pendingLegacyDebug > 0);
     dataCollection = registerDataCollectionIpc(() => win);
-    registerNativeTestIpc(() => win);
+    nativeTest = registerNativeTestIpc(() => win);
     createWindow()  //  创建窗口
     init()  //  执行LCU相关函数
     registerHandler()

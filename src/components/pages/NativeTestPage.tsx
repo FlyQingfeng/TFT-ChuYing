@@ -1,24 +1,30 @@
-import {useState} from 'react';
+import {useRef, useState} from 'react';
+import {voteOnFrames} from './voteOnFrames';
+import ReviewTraining from './ReviewTraining';
+import NativeBoard, {UnitLoadout} from './NativeBoard';
 import styled from 'styled-components';
 import ScienceIcon from '@mui/icons-material/Science';
 import ImageSearchIcon from '@mui/icons-material/ImageSearch';
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
-import PlayArrowIcon from '@mui/icons-material/PlayArrow';
+import ZoomInIcon from '@mui/icons-material/ZoomIn';
+import ContentCopyIcon from '@mui/icons-material/ContentCopy';
+import {LinearProgress} from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import {hextechButtonGhost, hextechButtonGold, hextechPanel, hextechPanelSeeThrough} from '../../styles/hextech';
 import type {
     NativeField, NativeTestFullState, NativeTestResult,
 } from '../../../src-backend/native-test/types';
 
-type Tab = 'overview' | 'shop' | 'board' | 'heroes' | 'equipment' | 'traits';
+type Tab = 'overview' | 'shop' | 'heroes' | 'equipment' | 'traits';
 
 const Page = styled.div`
   height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 20px;
-  overflow: hidden;
+  gap: 8px;
+  padding: 10px 14px;
+  overflow: auto;
+  container-type: inline-size;
   color: ${props => props.theme.colors.text};
   background:
     radial-gradient(ellipse 70% 40% at 45% 0%, rgba(47, 139, 255, 0.10) 0%, transparent 70%),
@@ -32,7 +38,7 @@ const Header = styled.div`
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  padding: 12px 16px;
+  padding: 8px 12px;
   flex-shrink: 0;
 
   h1 {
@@ -45,14 +51,21 @@ const Header = styled.div`
     gap: 7px;
   }
   h1 svg { font-size: 1.3rem; color: ${props => props.theme.colors.accentCyan}; }
-  p {
-    margin: 2px 0 0;
-    color: ${props => props.theme.colors.textSecondary};
-    font-size: ${props => props.theme.fontSizes.small};
+  @container (max-width: 590px) {
+    h1 { width: 100%; }
+    gap: 8px;
+    padding: 10px;
   }
 `;
 
 const Spacer = styled.div`flex: 1;`;
+
+const Actions = styled.div`
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+`;
 
 const Button = styled.button<{$variant?: 'gold'}>`
   ${props => props.$variant === 'gold' ? hextechButtonGold : hextechButtonGhost};
@@ -66,43 +79,64 @@ const Button = styled.button<{$variant?: 'gold'}>`
   svg { font-size: 1rem; }
 `;
 
-const PathText = styled.code`
-  padding: 5px 10px;
-  background: ${props => props.theme.colors.sidebarBg};
-  border: 1px solid ${props => props.theme.colors.goldDeep};
-  color: ${props => props.theme.colors.textSecondary};
-  font-size: 0.72rem;
-  overflow-wrap: anywhere;
+const Welcome = styled.section`
+  ${hextechPanel};
+  flex: 1;
+  min-height: 320px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  text-align: center;
+  gap: 14px;
+  padding: 20px;
+  background:
+    radial-gradient(ellipse at 50% 36%, #14487799, transparent 65%),
+    radial-gradient(#81bcff16 1px, transparent 1px) center / 18px 18px,
+    #0c1726df;
+  h2 { margin: 0; color: #f0e6d2; font-size: 20px; letter-spacing: 2px; }
+  p { margin: 0; color: #afbed0; font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; }
+  button { padding: 10px 22px; }
+`;
+
+const FileName = styled.span`
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  color: #f0e6d2;
+  user-select: text;
 `;
 
 const ErrorText = styled.div`
-  color: ${props => props.theme.colors.error};
+  color: #ff9da9;
+  background: #51192588;
+  max-height: 80px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  user-select: text;
   font-size: 0.78rem;
-  padding: 0 4px;
+  padding: 8px 12px;
   flex-shrink: 0;
 `;
 
 const Summary = styled.div`
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  @container (max-width: 490px) { grid-template-columns: repeat(4, 1fr); }
   gap: 7px;
   flex-shrink: 0;
 `;
 
 const FieldCard = styled.div<{$accent: string}>`
-  ${hextechPanel};
-  ${hextechPanelSeeThrough};
-  position: relative;
-  padding: 8px 11px 9px;
-  overflow: hidden;
-
-  &::before {
-    content: '';
-    position: absolute;
-    inset: 0 auto 0 0;
-    width: 3px;
-    background: ${props => props.$accent};
+  padding: 8px 10px;
+  @container (max-width: 665px) {
+    padding: 6px 4px;
+    && strong { font-size: 14px; }
   }
+  border: 1px solid ${props => props.$accent}42;
+  background: linear-gradient(120deg, ${props => props.$accent}1a, transparent), #101b2bec;
   span {
     display: block;
     color: ${props => props.theme.colors.textSecondary};
@@ -112,8 +146,8 @@ const FieldCard = styled.div<{$accent: string}>`
   strong {
     display: block;
     margin-top: 3px;
-    color: ${props => props.theme.colors.goldBright};
-    font-size: 1.02rem;
+    color: ${props => props.$accent};
+    font-size: 1.08rem;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     overflow: hidden;
@@ -123,14 +157,15 @@ const FieldCard = styled.div<{$accent: string}>`
 
 const Main = styled.div`
   flex: 1;
-  min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(360px, 1fr);
+  grid-template-columns: minmax(0, 1.45fr) minmax(326px, 1fr);
   gap: 10px;
 
-  @media (max-width: 1080px) {
+  min-height: 310px;
+  @container (max-width: 700px) {
     grid-template-columns: minmax(0, 1fr);
-    overflow-y: auto;
+    flex: none;
+    grid-template-rows: auto 440px;
   }
 `;
 
@@ -144,18 +179,51 @@ const PreviewPanel = styled.div`
   gap: 8px;
   overflow: auto;
 
-  img {
-    display: block;
-    width: 100%;
-    height: auto;
-    border: 1px solid ${props => props.theme.colors.goldDim};
-    background: #0b111b;
+  min-width: 0;
+`;
+
+const Viewer = styled.div`
+  background: #080f19;
+  flex: 1;
+  min-height: 150px;
+  display: grid;
+  place-items: center;
+  container-type: size;
+  overflow: hidden;
+  figure { position: relative; margin: 0; }
+  img { display: block; width: 100%; cursor: zoom-in; }
+  button {
+    position: absolute;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    padding: 0;
   }
+  button:hover, button:focus-visible, button[data-selected=true] {
+    outline: 2px solid #68efff;
+    background: #5bd3ff33;
+    box-shadow: 0 0 0 100vmax #01091280;
+    z-index: 1;
+  }
+  @container (max-width: 700px) { min-height: 190px; flex: none; height: 54cqw; }
+`;
+
+const Lightbox = styled.dialog`
+  background: #0d141e;
+  border: 1px solid #785a28;
+  padding: 12px;
+  width: 94vw;
+  max-height: 94vh;
+  margin: auto;
+  &::backdrop { background: #020812dc; }
+  div { overflow: auto; max-height: calc(94vh - 80px); margin-top: 10px; }
+  img { display: block; margin: auto; }
 `;
 
 const PreviewMeta = styled.div`
   display: flex;
-  gap: 12px;
+  align-items: center;
+  gap: 6px 12px;
   flex-wrap: wrap;
   color: ${props => props.theme.colors.textSecondary};
   font-size: 0.72rem;
@@ -186,7 +254,8 @@ const TabButton = styled.button<{$active: boolean}>`
   border: 0;
   border-bottom: 2px solid ${props => props.$active ? props.theme.colors.accentCyan : 'transparent'};
   color: ${props => props.$active ? props.theme.colors.goldBright : props.theme.colors.textSecondary};
-  padding: 7px 11px;
+  flex: 1;
+  padding: 10px 4px;
   font-size: 0.76rem;
   cursor: pointer;
 
@@ -258,29 +327,6 @@ const ShopCard = styled.div<{$cost: number}>`
   span { display: block; margin-top: 2px; color: ${props => props.theme.colors.textSecondary}; font-size: 0.7rem; }
 `;
 
-const BoardGrid = styled.div`
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 4px;
-`;
-
-const BenchGrid = styled.div`
-  display: grid;
-  grid-template-columns: repeat(9, minmax(0, 1fr));
-  gap: 4px;
-`;
-
-const Slot = styled.div<{$occupied: boolean}>`
-  min-height: 28px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.66rem;
-  border: 1px solid ${props => props.$occupied ? props.theme.colors.accentCyan : props.theme.colors.goldDeep};
-  background: ${props => props.$occupied ? `${props.theme.colors.accentCyan}20` : 'rgba(0,0,0,0.16)'};
-  color: ${props => props.$occupied ? props.theme.colors.goldBright : props.theme.colors.textSecondary};
-`;
-
 const List = styled.div`
   display: grid;
   gap: 6px;
@@ -300,6 +346,7 @@ const Chips = styled.div`
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
+  margin-top: 5px;
 
   span {
     padding: 2px 7px;
@@ -331,6 +378,7 @@ const Json = styled.details`
   font-size: 0.72rem;
   summary { cursor: pointer; color: ${props => props.theme.colors.goldBright}; }
   pre {
+    user-select: text;
     max-height: 320px;
     overflow: auto;
     padding: 8px;
@@ -356,108 +404,208 @@ function starPips(field: NativeField<number> | undefined): string {
 
 function TopPredictions({items}: {items: Array<{name: string; score: number}>}) {
     return <Chips>
-        {items.slice(0, 5).map(item => <span key={`${item.name}-${item.score}`}>{item.name} {item.score.toFixed(2)}</span>)}
+        {items.slice(0, 5).map((item, index) => <span className={index === 0 ? 'hot' : ''} key={`${item.name}-${item.score}`}>{item.name} {item.score.toFixed(2)}</span>)}
     </Chips>;
 }
 
+function ResultJson({result}: {result: NativeTestResult}) {
+    const [open, setOpen] = useState(false);
+    const [message, setMessage] = useState('');
+    // 图片已保存在 annotatedPath，避免把整张图片的 Base64 写进调试日志。
+    const serialize = () => JSON.stringify({...result, annotated: undefined}, null, 2);
+    const copy = async () => {
+        try {
+            await navigator.clipboard.writeText(serialize());
+            setMessage('已复制');
+        } catch {
+            setMessage('复制失败，请展开后手动复制');
+        }
+    };
+    return <Section>
+        <PreviewMeta>
+            <Button onClick={() => void copy()}><ContentCopyIcon/>复制 JSON</Button>
+            <span role="status">{message || '不含图片数据'}</span>
+        </PreviewMeta>
+        <Json onToggle={event => setOpen(event.currentTarget.open)}>
+            <summary>查看识别 JSON</summary>
+            {open && <pre>{serialize()}</pre>}
+        </Json>
+    </Section>;
+}
+
+function duration(value: unknown) {
+    return typeof value === 'number' && Number.isFinite(value) ? `${Math.round(value)} ms` : '—';
+}
+
 export default function NativeTestPage() {
+    const [training,setTraining] = useState(false);
     const [imagePath, setImagePath] = useState('');
     const [result, setResult] = useState<NativeTestResult | null>(null);
-    const [busy, setBusy] = useState(false);
+    const [busy, setBusy] = useState('');
     const [error, setError] = useState('');
+    const [showBoard, setShowBoard] = useState(true);
     const [tab, setTab] = useState<Tab>('overview');
-
+    const [selected, setSelected] = useState<number | null>(null);
+    const [zoom, setZoom] = useState(false);
+    const details = useRef<HTMLDivElement>(null);
+    const preview = useRef<HTMLDivElement>(null);
+    const dialog = useRef<HTMLDialogElement>(null);
     const full: NativeTestFullState | null = result?.fullState ?? null;
     const hud = full ?? {};
+    const filename = imagePath.split(/[\\/]/).pop();
 
-    const pick = async () => {
+    const run = async (source: 'pick' | 'capture' | 'burst' | 'retry') => {
+        if (busy) return;
+        setBusy(source === 'pick' ? '选择截图' : source === 'capture' || source === 'burst' ? '正在截取 TFT 窗口' : '正在识别');
         setError('');
-        const reply = await window.nativeTest.pickImage();
-        if (reply.error) setError(reply.error);
-        else if (reply.path) {
-            setImagePath(reply.path);
+        try {
+            let path = imagePath;
+            const burst: string[] = [];
+            if (source === 'burst') {
+                for (let i = 0; i < 2; i++) {
+                    const shot = await window.nativeTest.capture();
+                    if (!shot.path) throw new Error(shot.error || '截取失败');
+                    burst.push(shot.path);
+                    await new Promise(resolve => setTimeout(resolve, 140));
+                }
+            }
+            if (source !== 'retry') {
+                const reply = await (source === 'pick' ? window.nativeTest.pickImage() : window.nativeTest.capture());
+                if (reply.error) throw new Error(reply.error);
+                if (!reply.path) return;
+                path = reply.path;
+                setImagePath(path);
+                setTab('overview');
+                setShowBoard(true);
+            }
+            setSelected(null);
             setResult(null);
-        }
-    };
-
-    const capture = async () => {
-        setBusy(true);
-        setError('');
-        try {
-            const reply = await window.nativeTest.capture();
-            if (reply.error) throw new Error(reply.error);
-            if (!reply.path) return;
-            setImagePath(reply.path);
-            setResult(await window.nativeTest.run(reply.path));
-            setTab('overview');
+            const history: NativeTestResult[] = [];
+            for (const shot of burst) {
+                setBusy(`正在识别第 ${history.length + 1} / 3 帧`);
+                history.push(await window.nativeTest.run(shot));
+            }
+            setBusy(burst.length ? '正在识别第 3 / 3 帧' : '正在识别');
+            const latest = await window.nativeTest.run(path);
+            setResult(history.length ? voteOnFrames(history, latest) : latest);
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : String(reason));
         } finally {
-            setBusy(false);
+            setBusy('');
         }
     };
 
-    const run = async () => {
-        if (!imagePath || busy) return;
-        setBusy(true);
-        setError('');
-        try {
-            setResult(await window.nativeTest.run(imagePath));
-            setTab('overview');
-        } catch (reason) {
-            setError(reason instanceof Error ? reason.message : String(reason));
-        } finally {
-            setBusy(false);
-        }
-    };
+    const actions = <Actions>
+        <Button $variant="gold" disabled={!!busy} onClick={() => void run('pick')}><ImageSearchIcon/>选择截图</Button>
+        <Button disabled={!!busy} onClick={() => void run('capture')}><PhotoCameraIcon/>截取 TFT 窗口</Button>
+        <Button disabled={!!busy} title="连续截取三帧，补充同一格的低置信结果" onClick={() => void run('burst')}>三帧识别</Button>
+        {imagePath && <Button disabled={!!busy} onClick={() => void run('retry')}><RefreshIcon/>重新识别</Button>}
+    </Actions>;
 
     const summary = [
-        {label: '回合', value: known(hud.round), accent: '#C8AA6E'},
-        {label: '阶段', value: phaseName(hud.phase), accent: '#3d9bff'},
-        {label: '血量', value: known(hud.player?.hp), accent: '#e36a8a'},
-        {label: '排名', value: known(hud.player?.rank, '未知'), accent: '#ffba6e'},
-        {label: '等级', value: known(hud.level), accent: '#3dd68c'},
-        {label: '经验', value: hud.xp?.status === 'known' && hud.xp.value ? `${hud.xp.value.current}/${hud.xp.value.target}` : '未知', accent: '#b06cff'},
-        {label: '金币', value: known(hud.gold), accent: '#f1c40f'},
+        {label: '回合', field: hud.round, value: known(hud.round), accent: '#C8AA6E'},
+        {label: '阶段', field: hud.phase, value: phaseName(hud.phase), accent: '#75baff'},
+        {label: '血量', field: hud.player?.hp, value: known(hud.player?.hp), accent: '#e36a8a'},
+        {label: '排名', field: hud.player?.rank, value: known(hud.player?.rank, '未知'), accent: '#ffba6e'},
+        {label: '等级', field: hud.level, value: known(hud.level), accent: '#3dd68c'},
+        {label: '经验', field: hud.xp, value: hud.xp?.status === 'known' && hud.xp.value ? `${hud.xp.value.current}/${hud.xp.value.target}` : '未知', accent: '#c090ff'},
+        {label: '金币', field: hud.gold, value: known(hud.gold), accent: '#f1c40f'},
     ];
 
     const boardSlots = result ? Object.keys(result.board).sort() : [];
     const benchSlots = result ? Object.keys(result.bench).sort() : [];
+    const equipped = result ? Object.entries({...result.board, ...result.bench}).filter(([, cell]) =>
+        cell.equipment?.value?.length || cell.equipment?.visibleCandidates?.length) : [];
+    const boardCount = new Set([...boardSlots, ...Object.keys(result?.labels ?? {}).filter(k => k.startsWith('R'))]);
     const shop = hud.shop ?? [];
     const inventory = hud.inventory?.slots ?? [];
 
     return (
         <Page>
             <Header>
-                <div>
-                    <h1><ScienceIcon/>原生识别测试</h1>
-                    <p>单帧观察：HUD、商店、玩家、羁绊、装备、棋盘占位和英雄分类。</p>
-                </div>
+                <h1><ScienceIcon/>原生识别测试</h1>
                 <Spacer/>
-                <Button type="button" disabled={busy} onClick={() => void pick()}><ImageSearchIcon/>选择截图</Button>
-                <Button type="button" disabled={busy} onClick={() => void capture()}><PhotoCameraIcon/>截取 TFT 窗口</Button>
-                <Button $variant="gold" type="button" disabled={busy || !imagePath} onClick={() => void run()}>
-                    <PlayArrowIcon/>{busy ? '识别中…' : '运行识别'}
-                </Button>
-                {result && <Button type="button" disabled={busy} onClick={() => void run()}><RefreshIcon/>重新识别</Button>}
+                {result && actions}
+                <Button disabled={!!busy} onClick={() => setTraining(true)}>重新训练</Button>
             </Header>
 
-            {imagePath && <PathText>{imagePath}</PathText>}
+            {training && <ReviewTraining close={() => setTraining(false)} switched={() => {
+                setTraining(false);
+                if (imagePath) void run('retry');
+            }}/>}
             {error && <ErrorText role="alert">{error}</ErrorText>}
+            {!result && <Welcome>
+                <svg width="184" height="94" viewBox="0 0 184 94" fill="none" aria-hidden="true">
+                    <path d="M20 22V6H38 M146 6H164V22 M20 72V88H38 M146 88H164V72" stroke="#d9b875" strokeWidth="2"/>
+                    {Array.from({length: 15}, (_, i) => {
+                        const row = Math.floor(i / 5);
+                        const active = [2, 6, 8, 12].includes(i);
+                        return <path key={i} transform={`translate(${38 + i % 5 * 24 + row % 2 * 12} ${26 + row * 21})`}
+                            d="M0 -12L10 -6V6L0 12L-10 6V-6Z" stroke={active ? '#79e8ff' : '#386080'}
+                            fill={active ? '#2187c4' : '#112740'}/>;
+                    })}
+                </svg>
+                <h2 role="status">{busy || (imagePath ? '识别未完成' : '开始单帧识别')}</h2>
+                <p title={imagePath}>{filename || '选图或截取游戏窗口后自动识别，查看棋盘、英雄和对局数据。'}</p>
+                {busy ? <LinearProgress sx={{width: '80%'}}/> : <>
+                    {actions}
+                    <Hint>支持 PNG、JPG、JPEG、BMP</Hint>
+                </>}
+            </Welcome>}
             {result?.fullStateError && <ErrorText role="alert">HUD 识别不可用：{result.fullStateError}</ErrorText>}
 
             {result && <>
                 <Summary>
                     {summary.map(item => <FieldCard key={item.label} $accent={item.accent}>
                         <span>{item.label}</span>
-                        <strong title={item.value}>{item.value}</strong>
+                        <strong title={[item.value, item.field?.reason || item.field?.source].filter(Boolean).join(' · ')}>{item.value}</strong>
                     </FieldCard>)}
                 </Summary>
 
-                <Main>
-                    <PreviewPanel>
-                        {result.annotated ? <img src={result.annotated} alt="原生识别叠框图"/> :
-                            <Hint>识别完成，但没有生成叠框图。</Hint>}
+                <PreviewMeta>
+                    <Button aria-pressed={showBoard} $variant={showBoard ? 'gold' : undefined} onClick={() => setShowBoard(true)}>阵容棋盘</Button>
+                    <Button aria-pressed={!showBoard} $variant={!showBoard ? 'gold' : undefined} onClick={() => setShowBoard(false)}>截图与数据</Button>
+                    <FileName title={imagePath}>{filename}</FileName>
+                    <span>场上 <b>{[...boardCount].filter(k => result.labels?.[k]?.occupied ?? result.board[k]?.status === 'occupied').length}</b></span>
+                    <span>未落格 <b>{result.detections.filter(d => !d.slot).length}</b></span>
+                    <span>{duration(result.timings?.python?.totalMs)}</span>
+                </PreviewMeta>
+                {showBoard ? <NativeBoard result={result} onLabels={labels => setResult({...result, labels})} onLocate={index => {
+                    setSelected(index);
+                    setTab('heroes');
+                    setShowBoard(false);
+                }}/> : <Main>
+                    <PreviewPanel ref={preview}>
+                        <PreviewMeta>
+                            <FileName title={imagePath}>{filename}</FileName>
+                            {result.annotated && <Button onClick={() => dialog.current?.showModal()}><ZoomInIcon/>放大</Button>}
+                        </PreviewMeta>
+                        <Viewer>
+                            {result.annotated ? <figure style={{width: `min(100cqw, ${100 * result.width / result.height}cqh)`}}>
+                                <img src={result.annotated} alt="原生识别叠框图" onClick={() => dialog.current?.showModal()}/>
+                                {result.detections.map((d, index) => {
+                                    const [x, y, right, bottom] = d.xyxy;
+                                    const label = `${d.slot ?? '未落格'} · ${d.forge?.name ?? d.heroes[0]?.name ?? '未知'}`;
+                                    return <button key={index} title={label} aria-label={label} data-selected={selected === index}
+                                        style={{left: x / result.width * 100 + '%', top: y / result.height * 100 + '%',
+                                            width: (right - x) / result.width * 100 + '%', height: (bottom - y) / result.height * 100 + '%'}}
+                                        onClick={() => {
+                                            setTab('heroes');
+                                            setSelected(index);
+                                            details.current?.scrollIntoView({block: 'nearest'});
+                                        }}/>;
+                                })}
+                            </figure> : <Hint>没有生成叠框图</Hint>}
+                        </Viewer>
+                        {result.annotated && <Lightbox ref={dialog} aria-label="叠框图预览" onClose={() => setZoom(false)}>
+                            <PreviewMeta>
+                                <FileName>{filename}</FileName>
+                                <Button onClick={() => setZoom(!zoom)}>{zoom ? '适应窗口' : '原始尺寸'}</Button>
+                                <Button onClick={() => dialog.current?.close()}>关闭</Button>
+                            </PreviewMeta>
+                            <div><img src={result.annotated} alt="叠框图大图" style={zoom ? {} : {maxWidth: '100%', maxHeight: 'calc(94vh - 80px)'}}/></div>
+                        </Lightbox>}
+                        {result.annotated && result.detections.length > 0 && <Hint>点击检测框查看英雄候选，点击图片空白处放大。</Hint>}
                         <PreviewMeta>
                             <span>图像 <b>{result.width} × {result.height}</b></span>
                             <span>检测框 <b>{result.detections.length}</b></span>
@@ -469,25 +617,30 @@ export default function NativeTestPage() {
                         </PreviewMeta>
                     </PreviewPanel>
 
-                    <RightPanel>
+                    <RightPanel ref={details}>
                         <Tabs>
                             {([
-                                ['overview', '总览'], ['shop', '商店'], ['board', '棋盘'],
+                                ['overview', '总览'], ['shop', '商店'],
                                 ['heroes', '英雄'], ['equipment', '装备'], ['traits', '羁绊'],
                             ] as Array<[Tab, string]>).map(([key, label]) => (
-                                <TabButton key={key} type="button" $active={tab === key} onClick={() => setTab(key)}>{label}</TabButton>
+                                <TabButton key={key} type="button" $active={tab === key} aria-pressed={tab === key} onClick={() => { setSelected(null); setTab(key); }}>{label}</TabButton>
                             ))}
                         </Tabs>
-                        <Content>
+                        <Content key={`${tab}-${selected}`}>
                             {tab === 'overview' && <>
                                 <Section>
-                                    <SectionTitle>玩家</SectionTitle>
+                                    <SectionTitle>识别概况</SectionTitle>
                                     <MetricGrid>
-                                        <Metric><span>血量</span><b>{known(hud.player?.hp)}</b></Metric>
-                                        <Metric><span>排名</span><b>{known(hud.player?.rank)}</b></Metric>
-                                        <Metric><span>等级</span><b>{known(hud.level)}</b></Metric>
-                                        <Metric><span>经验</span><b>{hud.xp?.status === 'known' && hud.xp.value ? `${hud.xp.value.current}/${hud.xp.value.target}` : '未知'}</b></Metric>
-                                        <Metric><span>金币</span><b>{known(hud.gold)}</b></Metric>
+                                        <Metric><span>棋盘占位</span><b>{boardSlots.filter(key => result.board[key].status === 'occupied').length} / {boardSlots.length}</b></Metric>
+                                        <Metric><span>备战席占位</span><b>{benchSlots.filter(key => result.bench[key].status === 'occupied').length} / {benchSlots.length}</b></Metric>
+                                        <Metric><span>未落格检测框</span><b>{result.detections.filter(item => !item.slot).length}</b></Metric>
+                                        <Metric><span>单帧处理</span><b>{duration(result.timings?.python?.totalMs)}</b></Metric>
+                                    </MetricGrid>
+                                </Section>
+                                <Section>
+                                    <SectionTitle>升级与刷新</SectionTitle>
+                                    <MetricGrid>
+                                        <Metric><span>升级还差</span><b>{hud.nextLevel?.status === 'known' ? known(hud.nextLevel.value?.additionalGold) : '未知'} 金</b></Metric>
                                         <Metric><span>升级缺口</span><b>{hud.nextLevel?.status === 'known' && hud.nextLevel.value ? `${hud.nextLevel.value.xpRemaining} XP` : '未知'}</b></Metric>
                                         <Metric><span>买满经验</span><b>{hud.nextLevel?.status === 'known' && hud.nextLevel.value?.purchaseCostGold?.status === 'known' ? `${hud.nextLevel.value.purchaseCostGold.value} 金` : '未知'}</b></Metric>
                                         <Metric><span>刷新费用</span><b>{hud.shopReroll?.costGold?.status === 'known' ? hud.shopReroll.costGold.value : '未知'}</b></Metric>
@@ -495,6 +648,7 @@ export default function NativeTestPage() {
                                 </Section>
                                 <Section>
                                     <SectionTitle>玩家列表</SectionTitle>
+                                    {!hud.player?.leaderboard?.length && <Hint>暂无玩家数据</Hint>}
                                     <Table>
                                         <Row $head><span>行</span><span>血量</span><span>标记</span></Row>
                                         {(hud.player?.leaderboard ?? []).map(row => (
@@ -507,21 +661,21 @@ export default function NativeTestPage() {
                                     </Table>
                                 </Section>
                                 <Section>
-                                    <SectionTitle>耗时</SectionTitle>
+                                    <SectionTitle>处理耗时</SectionTitle>
                                     <Hint>
-                                        占位 {Number(result.timings?.occupancy?.totalMs ?? 0).toFixed(0)} ms ·
-                                        全字段 {Number(result.timings?.fullState?.totalMs ?? 0).toFixed(0)} ms
+                                        解码 {duration(result.timings?.python?.decodeMs)} · 分类 {duration(result.timings?.python?.classifyMs)} · 叠框 {duration(result.timings?.python?.annotateMs)}
                                     </Hint>
                                 </Section>
                             </>}
 
                             {tab === 'shop' && <Section>
                                 <SectionTitle>商店</SectionTitle>
+                                {!shop.length && <Hint>暂无商店数据</Hint>}
                                 <ShopGrid>
                                     {shop.map(item => {
                                         const cost = item.costGold?.status === 'known' ? Number(item.costGold.value) : 0;
                                         return <ShopCard key={item.slot} $cost={cost}>
-                                            <b>{item.unit?.status === 'known' ? item.unit.value?.name : '未知'}</b>
+                                            <b>#{item.slot} · {item.unit?.status === 'known' ? item.unit.value?.name : '未知'}</b>
                                             <span>{cost || '?'} 费 · {starPips(item.star)}</span>
                                         </ShopCard>;
                                     })}
@@ -530,41 +684,42 @@ export default function NativeTestPage() {
                                     {hud.shopReroll?.count?.status === 'known' ? ` · 剩余 ${hud.shopReroll.count.value}` : ''}</Hint>
                             </Section>}
 
-                            {tab === 'board' && <>
-                                <Section>
-                                    <SectionTitle>棋盘占位</SectionTitle>
-                                    <BoardGrid>
-                                        {boardSlots.map(slot => <Slot key={slot} $occupied={result.board[slot]?.status === 'occupied'} title={slot}>
-                                            {slot.replace('R', '').replace('_C', ':')}
-                                        </Slot>)}
-                                    </BoardGrid>
-                                </Section>
-                                <Section>
-                                    <SectionTitle>备战席占位</SectionTitle>
-                                    <BenchGrid>
-                                        {benchSlots.map(slot => <Slot key={slot} $occupied={result.bench[slot]?.status === 'occupied'} title={slot}>
-                                            {slot.replace('SLOT_', '')}
-                                        </Slot>)}
-                                    </BenchGrid>
-                                </Section>
-                                <Hint>亮色表示有占位；暗色是 unknown，不代表空格。</Hint>
-                            </>}
-
                             {tab === 'heroes' && <Section>
-                                <SectionTitle>英雄分类（检测框 top-5）</SectionTitle>
+                                <PreviewMeta>
+                                    <SectionTitle>英雄候选 · Top 5</SectionTitle>
+                                    <Spacer/>
+                                    {selected !== null && <Button onClick={() => setSelected(null)}>显示全部 ({result.detections.length})</Button>}
+                                </PreviewMeta>
                                 <List>
                                     {result.detections.length === 0 && <Hint>没有检测到己方棋子。</Hint>}
-                                    {result.detections.map((detection, index) => (
+                                    {result.detections.map((detection, index) => selected === null || selected === index ? (
                                         <ListItem key={`${detection.slot ?? 'unmapped'}-${index}`}>
-                                            <strong>{detection.slot ?? '未落格'} · 检测 {detection.score.toFixed(2)}</strong>
+                                            <PreviewMeta>
+                                                <strong>{detection.slot ?? '未落格'} · {detection.forge?.name ?? (detection.source === 'healthBar' ? '血条补位' : `检测 ${detection.score.toFixed(2)}`)}{detection.uncertain && ' · 待核对'}</strong>
+                                                <Spacer/>
+                                                {result.annotated && selected === null && <Button onClick={() => {
+                                                    setSelected(index);
+                                                    preview.current?.scrollIntoView({block: 'nearest'});
+                                                }}>定位</Button>}
+                                            </PreviewMeta>
                                             <small>{detection.unmappedReason ? `原因: ${detection.unmappedReason}` : '已映射到棋盘 / 备战席'}</small>
-                                            <TopPredictions items={detection.heroes}/>
+                                            {!detection.forge && detection.slot && <UnitLoadout cell={result.board[detection.slot] ?? result.bench[detection.slot]}/>}
+                                            {detection.forge ? <Hint>锻造器外观相似度 {(detection.forge.similarity * 100).toFixed(1)}%</Hint> :
+                                                <TopPredictions items={detection.heroes}/>}
                                         </ListItem>
-                                    ))}
+                                    ) : null)}
                                 </List>
                             </Section>}
 
                             {tab === 'equipment' && <>
+                                <Section>
+                                    <SectionTitle>棋子随身装备 · {equipped.length}</SectionTitle>
+                                    {!equipped.length && <Hint>未识别到随身装备。</Hint>}
+                                    {equipped.map(([slot, cell]) => <ListItem key={slot}>
+                                        <strong>{slot} · {result.detections.find(d => d.slot === slot)?.heroes[0]?.name ?? '未知'}</strong>
+                                        <UnitLoadout cell={cell}/>
+                                    </ListItem>)}
+                                </Section>
                                 <Section>
                                     <SectionTitle>装备栏（原生模板）</SectionTitle>
                                     <List>
@@ -612,15 +767,10 @@ export default function NativeTestPage() {
                                 </Table>
                             </Section>}
 
-                            <Section>
-                                <Json>
-                                    <summary>原始识别 JSON</summary>
-                                    <pre>{JSON.stringify(result, null, 2)}</pre>
-                                </Json>
-                            </Section>
+                            <ResultJson result={result}/>
                         </Content>
                     </RightPanel>
-                </Main>
+                </Main>}
             </>}
         </Page>
     );

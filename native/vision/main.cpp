@@ -342,7 +342,8 @@ Json observe(Ocr& ocr, Capture& capture, IWICImagingFactory* factory, const Cont
     enum Reading { Gold, Level, Xp, NormalRound, FirstRound, Phase, Refresh, BuyXp, Choose, Settings, Surrender, ShopName, ShopPrice = ShopName + 5 };
     std::array<Region, ShopPrice + 5> reference{{
         {671, 591, 702, 607, true}, {228, 588, 258, 606}, {307, 589, 348, 606},
-        {510, 4, 538, 20}, {548, 4, 575, 20}, {598, 97, 682, 121},
+        // 回合只有一位数字，固定用完整宽度，避免窄输入把 "2-3" 读到置信度阈值以下
+        {510, 4, 538, 20, false, true}, {548, 4, 575, 20, false, true}, {598, 97, 682, 121},
         {238, 675, 276, 694}, {237, 624, 311, 643}, {583, 132, 697, 162}, {315, 120, 366, 148}, {598, 286, 683, 317},
         {370, 695, 466, 713}, {504, 695, 600, 713}, {639, 695, 735, 713}, {773, 695, 869, 713}, {908, 695, 1004, 713},
         {478, 696, 492, 713, true}, {612, 696, 626, 713, true}, {747, 696, 761, 713, true},

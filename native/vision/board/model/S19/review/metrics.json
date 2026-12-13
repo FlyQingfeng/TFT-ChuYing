@@ -1,0 +1,16 @@
+{
+  "classes": 67,
+  "train": 1959,
+  "params": [
+    0.1,
+    0.25
+  ],
+  "val": 319,
+  "baselineVal": 291,
+  "candidateVal": 291,
+  "novelTrainViews": 192,
+  "novelTrainHits": 179,
+  "test": 813,
+  "baselineTest": 549,
+  "candidateTest": 554
+}

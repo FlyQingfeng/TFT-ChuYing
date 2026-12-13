@@ -6,15 +6,56 @@
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <map>
+#include <thread>
 
 namespace {
 
 using Clock = std::chrono::steady_clock;
 constexpr int HEIGHT = 48;
-constexpr int WIDTH = 320;
+constexpr int MAX_WIDTH = 320;
+constexpr std::size_t MAX_BATCH = 128;
+constexpr std::size_t INFERENCE_BATCH = 24;
+// 低于该置信度的非空结果会用完整宽度重跑一次，避免窄输入把短数字读错。
+constexpr float RETRY_CONFIDENCE = 0.80f;
 
 double elapsed(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+}
+
+int requiredWidth(const Region& region) {
+    const int sourceWidth = region.right - region.left;
+    const int sourceHeight = region.bottom - region.top;
+    return std::clamp((sourceWidth * HEIGHT + sourceHeight - 1) / sourceHeight, 8, MAX_WIDTH);
+}
+
+// PP-OCR rec 的计算量几乎随输入宽度线性增长。金币、血量、羁绊数量等短 ROI
+// 只需要几十像素宽，全部补齐到 320 会白算 5 倍以上。
+int fastWidth(const Region& region) {
+    if (region.precise) return MAX_WIDTH;
+    const int width = requiredWidth(region);
+    if (width <= 96) return 96;
+    if (width <= 128) return 128;
+    if (width <= 160) return 160;
+    return 192;
+}
+
+Text decodeText(const float* values, std::size_t steps, const std::vector<std::string>& keys) {
+    Text text;
+    std::size_t previous = 0;
+    float score = 1;
+    for (std::size_t step = 0; step < steps; ++step) {
+        const auto start = values + step * keys.size();
+        const auto maximum = std::max_element(start, start + keys.size());
+        const auto token = static_cast<std::size_t>(maximum - start);
+        if (token && token != previous) {
+            text.value += keys[token];
+            score = std::min(score, std::clamp(*maximum, 0.0f, 1.0f));
+        }
+        previous = token;
+    }
+    text.confidence = text.value.empty() ? 0.0f : score;
+    return text;
 }
 
 HMODULE loadRuntime() {
@@ -34,12 +75,12 @@ Function symbol(HMODULE library, const char* name) {
     return reinterpret_cast<Function>(value);
 }
 
-void copyRegion(const Frame& frame, const Region& region, float* destination) {
+void copyRegion(const Frame& frame, const Region& region, float* destination, int stride) {
     if (region.left < 0 || region.top < 0 || region.right > frame.width || region.bottom > frame.height ||
         region.left >= region.right || region.top >= region.bottom) throw std::runtime_error("OCR ROI 坐标无效");
     const int sourceWidth = region.right - region.left;
     const int sourceHeight = region.bottom - region.top;
-    const int outputWidth = std::min(WIDTH, std::max(1, (sourceWidth * HEIGHT + sourceHeight - 1) / sourceHeight));
+    const int outputWidth = std::min(stride, std::max(1, (sourceWidth * HEIGHT + sourceHeight - 1) / sourceHeight));
     for (int row = 0; row < HEIGHT; ++row) {
         const auto sourceY = std::clamp((row + 0.5) * sourceHeight / HEIGHT - 0.5, 0.0, sourceHeight - 1.0);
         const int top = static_cast<int>(sourceY), bottom = std::min(top + 1, sourceHeight - 1);
@@ -56,7 +97,7 @@ void copyRegion(const Frame& frame, const Region& region, float* destination) {
             for (int channel = 0; channel < 3; ++channel) {
                 const float upper = pixel(top, left, channel) * (1 - dx) + pixel(top, right, channel) * dx;
                 const float lower = pixel(bottom, left, channel) * (1 - dx) + pixel(bottom, right, channel) * dx;
-                destination[(channel * HEIGHT + row) * WIDTH + col] = (upper * (1 - dy) + lower * dy) / 127.5f - 1.0f;
+                destination[(channel * HEIGHT + row) * stride + col] = (upper * (1 - dy) + lower * dy) / 127.5f - 1.0f;
             }
         }
     }
@@ -130,7 +171,10 @@ Ocr::~Ocr() {
 
 void Ocr::open(const std::filesystem::path& model, const std::string& provider, int device, const std::filesystem::path& profile) {
     Ort::SessionOptions options;
-    options.SetIntraOpNumThreads(3).SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_EXTENDED);
+    // 单帧要跑几十个 ROI；3 线程在 20 核机器上明显吃不满，8 线程实测最稳。
+    const unsigned cores = std::thread::hardware_concurrency();
+    options.SetIntraOpNumThreads(static_cast<int>(std::clamp(cores ? cores : 8u, 3u, 8u)))
+        .SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_EXTENDED);
     if (provider == "directml") {
         options.DisableMemPattern().SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
         using AppendDml = OrtStatus*(ORT_API_CALL*)(OrtSessionOptions*, int);
@@ -151,47 +195,69 @@ void Ocr::open(const std::filesystem::path& model, const std::string& provider, 
 }
 
 std::vector<Text> Ocr::recognize(const Frame& frame, const std::vector<Region>& regions, OcrTimings& timings) {
-    if (regions.empty() || regions.size() > 24) throw std::runtime_error("OCR ROI 数量无效");
-    const auto before = Clock::now();
-    constexpr std::size_t imageSize = 3 * HEIGHT * WIDTH;
-    std::vector<float> image(regions.size() * imageSize);
-    for (std::size_t index = 0; index < regions.size(); ++index) copyRegion(frame, regions[index], image.data() + index * imageSize);
-    const std::array<int64_t, 4> shape{static_cast<int64_t>(regions.size()), 3, HEIGHT, WIDTH};
-    const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
-    auto tensor = Ort::Value::CreateTensor<float>(memory, image.data(), image.size(), shape.data(), shape.size());
-    timings.preprocess = elapsed(before);
-    const auto inference = Clock::now();
-    const char* inputName = input_.c_str();
-    const char* outputName = output_.c_str();
-    const auto outputs = session_->Run(Ort::RunOptions{nullptr}, &inputName, &tensor, 1, &outputName, 1);
-    timings.inference = elapsed(inference);
-    const auto decode = Clock::now();
-    const auto& result = outputs.front();
-    const auto info = result.GetTensorTypeAndShapeInfo();
-    const auto dimensions = info.GetShape();
-    if (info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT || dimensions.size() != 3 ||
-        dimensions[0] != shape[0] || dimensions[1] <= 0 || dimensions[1] > 512 || dimensions[2] != static_cast<int64_t>(keys_.size())) {
-        throw std::runtime_error("PP-OCR 输出形状与字符表不匹配");
-    }
-    const auto steps = static_cast<std::size_t>(dimensions[1]);
-    const float* values = result.GetTensorData<float>();
+    if (regions.empty() || regions.size() > MAX_BATCH) throw std::runtime_error("OCR ROI 数量无效");
+
+    const auto runGroup = [&](const std::vector<std::size_t>& indices, int width) {
+        const auto before = Clock::now();
+        const std::size_t imageSize = 3 * HEIGHT * static_cast<std::size_t>(width);
+        std::vector<float> image(indices.size() * imageSize, 0.0f);
+        for (std::size_t index = 0; index < indices.size(); ++index)
+            copyRegion(frame, regions[indices[index]], image.data() + index * imageSize, width);
+        const std::array<int64_t, 4> shape{
+            static_cast<int64_t>(indices.size()), 3, HEIGHT, static_cast<int64_t>(width)};
+        const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        auto tensor = Ort::Value::CreateTensor<float>(memory, image.data(), image.size(), shape.data(), shape.size());
+        timings.preprocess += elapsed(before);
+
+        const auto inference = Clock::now();
+        const char* inputName = input_.c_str();
+        const char* outputName = output_.c_str();
+        const auto outputs = session_->Run(Ort::RunOptions{nullptr}, &inputName, &tensor, 1, &outputName, 1);
+        timings.inference += elapsed(inference);
+
+        const auto decode = Clock::now();
+        const auto& result = outputs.front();
+        const auto info = result.GetTensorTypeAndShapeInfo();
+        const auto dimensions = info.GetShape();
+        if (info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT || dimensions.size() != 3 ||
+            dimensions[0] != shape[0] || dimensions[1] <= 0 || dimensions[1] > 512 ||
+            dimensions[2] != static_cast<int64_t>(keys_.size()))
+            throw std::runtime_error("PP-OCR 输出形状与字符表不匹配");
+        const auto steps = static_cast<std::size_t>(dimensions[1]);
+        const float* values = result.GetTensorData<float>();
+        std::vector<Text> texts(indices.size());
+        for (std::size_t index = 0; index < indices.size(); ++index)
+            texts[index] = decodeText(values + index * steps * keys_.size(), steps, keys_);
+        timings.postprocess += elapsed(decode);
+        return texts;
+    };
+
     std::vector<Text> replies(regions.size());
-    for (std::size_t index = 0; index < regions.size(); ++index) {
-        std::size_t previous = 0;
-        auto& text = replies[index];
-        float score = 1;
-        for (std::size_t step = 0; step < steps; ++step) {
-            const auto start = values + (index * steps + step) * keys_.size();
-            const auto maximum = std::max_element(start, start + keys_.size());
-            const auto token = static_cast<std::size_t>(maximum - start);
-            if (token && token != previous) {
-                text.value += keys_[token];
-                score = std::min(score, std::clamp(*maximum, 0.0f, 1.0f));
-            }
-            previous = token;
+    std::map<int, std::vector<std::size_t>> groups;
+    for (std::size_t index = 0; index < regions.size(); ++index)
+        groups[fastWidth(regions[index])].push_back(index);
+
+    for (const auto& [width, indices] : groups) {
+        for (std::size_t start = 0; start < indices.size(); start += INFERENCE_BATCH) {
+            std::vector<std::size_t> chunk(indices.begin() + start,
+                indices.begin() + std::min(indices.size(), start + INFERENCE_BATCH));
+            auto texts = runGroup(chunk, width);
+            for (std::size_t k = 0; k < chunk.size(); ++k) replies[chunk[k]] = std::move(texts[k]);
         }
-        text.confidence = text.value.empty() ? 0.0f : score;
     }
-    timings.postprocess = elapsed(decode);
+
+    // 窄输入偶尔会把 "1" 读成 "-" 之类的低置信结果；只对非空且低置信的 ROI
+    // 用完整宽度重跑一次，正常字段不会触发。
+    std::vector<std::size_t> retry;
+    for (std::size_t index = 0; index < replies.size(); ++index)
+        if (!regions[index].precise && !replies[index].value.empty() && replies[index].confidence < RETRY_CONFIDENCE)
+            retry.push_back(index);
+    for (std::size_t start = 0; start < retry.size(); start += INFERENCE_BATCH) {
+        std::vector<std::size_t> chunk(retry.begin() + start,
+            retry.begin() + std::min(retry.size(), start + INFERENCE_BATCH));
+        auto texts = runGroup(chunk, MAX_WIDTH);
+        for (std::size_t k = 0; k < chunk.size(); ++k)
+            if (texts[k].confidence > replies[chunk[k]].confidence) replies[chunk[k]] = std::move(texts[k]);
+    }
     return replies;
 }

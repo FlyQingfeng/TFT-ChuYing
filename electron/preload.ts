@@ -46,6 +46,8 @@ const dataCollectionApi: DataCollectionApi = {
 contextBridge.exposeInMainWorld('dataCollection', dataCollectionApi);
 
 const nativeTestApi: NativeTestApi = {
+    training: action => ipcRenderer.invoke(IpcChannel.NATIVE_TEST_TRAINING, action),
+    review: request => ipcRenderer.invoke(IpcChannel.NATIVE_TEST_REVIEW, request),
     pickImage: () => ipcRenderer.invoke(IpcChannel.NATIVE_TEST_PICK),
     capture: () => ipcRenderer.invoke(IpcChannel.NATIVE_TEST_CAPTURE),
     run: imagePath => ipcRenderer.invoke(IpcChannel.NATIVE_TEST_RUN, imagePath),
